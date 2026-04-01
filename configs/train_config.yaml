@@ -1,0 +1,91 @@
+# FlashVSR Phase 1 — Training Configuration
+# Extends phase1_config.yaml with training-specific settings.
+#
+# Training schedule:
+#   Epochs 0–100:  FP32 training (image-only → then video)
+#   Epochs 100–150: QAT fine-tuning (lower LR, quantization-aware)
+#
+# Dataset progression:
+#   Weeks 1–3:  DIV2K + Flickr2K (image SR, no temporal fusion)
+#   Weeks 4–6:  REDS or VIMEO-90K (video SR, temporal fusion enabled)
+
+experiment:
+  name: "flashvsr_phase1_training"
+  output_dir: ~/Dropbox/Daily/phase1_results/
+  device: cuda
+  seed: 42
+
+model:
+  base_channels: 32
+  num_lcsa_blocks: 6
+  num_heads: 4
+  window_size: 8
+  sparsity_ratio: 0.3
+  upscale: 4
+
+training:
+  batch_size: 16
+  patch_size: 128        # LR patch size; HR = patch_size * upscale (512×512)
+  num_epochs: 150
+  qat_start_epoch: 100   # Switch to QAT at this epoch
+
+  # Generator optimizer (AdamW)
+  lr_g: 2.0e-4
+  lr_g_qat: 5.0e-5       # Reduced LR during QAT phase
+  beta1: 0.9
+  beta2: 0.999
+  weight_decay: 1.0e-4
+
+  # Discriminator optimizer
+  lr_d: 1.0e-4
+
+  # LR schedule: cosine annealing to lr_min
+  lr_min: 1.0e-6
+
+  # Checkpoint
+  save_every_n_epochs: 10
+  checkpoint_dir: checkpoints/
+
+  num_workers: 4
+
+  # Dataset: fill in your actual paths
+  dataset:
+    hr_dirs:
+      - ~/data/DIV2K/HR
+      - ~/data/Flickr2K/HR
+    video_dirs: []           # Set to REDS/VIMEO paths for video training
+
+  # Degradation pipeline
+  degradation:
+    jpeg_quality_range: [50, 90]
+    noise_sigma_range: [5.0, 25.0]
+    apply_jpeg: true
+    apply_noise: true
+
+  # Loss weights
+  loss:
+    pixel_weight: 1.0          # Charbonnier L1
+    perceptual_weight: 0.1     # VGG relu3_4 feature L1
+    adversarial_weight: 0.05   # LSGAN; enabled after adversarial_start_epoch
+    distillation_weight: 0.1   # Teacher output + feature matching; enabled after distill_start_epoch
+    adversarial_start_epoch: 20
+    distill_start_epoch: 10
+
+quantization:
+  enabled: true
+  mode: qat                  # 'qat' (recommended for ASIC) or 'ptq' (legacy)
+  num_bits: 8
+  target_drop_db: 0.1        # QAT target: <0.1dB vs FP32 (stricter than PTQ's 0.2dB)
+  scales_output: output/scales.yaml  # Scale factors exported for ASIC team
+
+# Teacher distillation (Phase 4)
+teacher:
+  enabled: false             # Set to true when teacher cache is ready
+  pipeline_path: /home/user/apps/ComfyUI/custom_nodes/FlashVSR_Integrated
+  cache_dir: ~/data/teacher_cache/
+  cache_fraction: 0.1        # Fraction of dataset to cache (rest uses pixel-space GT)
+
+benchmark:
+  test_video: ~/JCC/data/DRSR/org/dream_hd_boat.mp4
+  metrics: [psnr_y, ssim, lpips]
+  resize_factor: 0.25

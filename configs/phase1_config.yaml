@@ -1,0 +1,75 @@
+# Phase 1 Experiment Configuration
+# FlashVSR ASIC Algorithm Verification
+
+experiment:
+  name: "flashvsr_phase1_algorithm_verification"
+  date: "2026-03-28"
+  output_dir: ~/Dropbox/Daily/phase1_results/
+  device: cuda
+
+model:
+  # ── Architecture (Section 6.2 of the plan) ──────────────────────────────
+  base_channels: 32          # Narrower than FlashVSR's 64 → 2× speed
+  num_lcsa_blocks: 6         # Number of LCSA encoder blocks
+  num_heads: 4               # Attention heads per LCSA
+  window_size: 8             # Attention window size (8×8)
+  sparsity_ratio: 0.3        # Keep top-30% → 70% MAC reduction
+  latent_channels: 320        # FlashVSR DiT output channels
+  upscale: 4                 # SR scale factor
+
+  # ── Decoder (Section 4.4) ────────────────────────────────────────────────
+  decoder:
+    hidden_channels: 64
+    out_channels: 3
+    use_conditional_scale: true   # ConditionalScaleBlock modulation
+
+  # ── Temporal (Section 4.4 streaming) ────────────────────────────────────
+  temporal:
+    enabled: true
+    num_frames: 3              # 3-frame sliding window
+    learnable_weights: true    # α, β, γ learnable
+
+# ── Inference Settings ────────────────────────────────────────────────────────
+inference:
+  # FlashVSR resize factor (0.25 = aggressive VRAM saving)
+  resize_factor: 0.25
+  precision: fp16              # fp16 or int8
+  attention_backend: basic      # "basic" (pure PyTorch) or "sparse_sage" (Triton)
+
+  # VRAM management
+  tiled_vae: true
+  tiled_dit: true
+  tile_size: 64
+  frame_chunk_size: 8
+
+# ── PTQ Quantization (Section 8 Phase 1 Step 4) ──────────────────────────────
+quantization:
+  enabled: true
+  num_bits: 8
+  weight_quant: per_channel   # per-channel for weights
+  activation_quant: per_tensor # per-tensor for activations
+  act_quantile: 99.99          # Percentile for activation range
+  target_drop_db: 0.2          # Max acceptable PSNR drop vs FP32
+
+# ── Benchmark Settings ────────────────────────────────────────────────────────
+benchmark:
+  test_video: ~/JCC/data/DRSR/org/dream_hd_boat.mp4
+  scales: [4]
+  resize_factors: [0.25, 0.5, 1.0]  # Multiple VRAM/speed tradeoffs
+  use_temporal: false             # Set true for video (current = image SR)
+
+  # Metrics
+  metrics: [psnr_y, ssim, lpips]
+
+  # Baseline comparisons
+  baselines:
+    bicubic: true
+    real_esrgan: false           # Requires pre-trained weights
+    flashvsr_official: false      # Requires FlashVSR model weights
+
+# ── Expected Results (from document Section 8 Phase 1) ────────────────────────
+expected:
+  psnr_vs_d3sr_drop_db: 0.5     # "< 0.5dB vs D³SR"
+  int8_quality_drop_db: 0.2      # "< 0.2dB INT8 vs FP32"
+  vram_gb: 10.5                  # RTX 4090 peak
+  latency_540p_ms: 10             # ms/frame target
